@@ -54,30 +54,42 @@ document.addEventListener('DOMContentLoaded', () => {
   let dragStartY = 0;
   let springTimeout = null;
 
+  function resetToTracking() {
+    isExpressionLocked = false;
+    clickCounter = 0;
+    if (hudFrame) {
+      hudFrame.classList.remove('is-scary');
+      hudFrame.setAttribute('title', 'Click to cycle reactions (Smile, Debug, Scary)');
+    }
+    setActiveGaze('center');
+    if (dirVal) dirVal.textContent = 'CENTER';
+    if (hudModeText) hudModeText.textContent = 'TRACKING ON';
+  }
+
   function triggerExpressionClick() {
-    clickCounter = (clickCounter + 1) % 3;
+    clickCounter = (clickCounter + 1) % 4;
     isExpressionLocked = true;
 
     if (clickCounter === 1) {
+      if (hudFrame) hudFrame.classList.remove('is-scary');
       setActiveGaze('smile');
       if (dirVal) dirVal.textContent = 'SMILE 😄';
       if (hudModeText) hudModeText.textContent = 'HAPPY 😄';
       showToast('Reaction: TARA PALAG NA TOH!');
     } else if (clickCounter === 2) {
+      if (hudFrame) hudFrame.classList.remove('is-scary');
       setActiveGaze('cry');
       if (dirVal) dirVal.textContent = 'DEBUG 😭';
       if (hudModeText) hudModeText.textContent = 'DEBUGGING 😭';
       showToast('Reaction: AWIT MAY ERROR');
     } else if (clickCounter === 3) {
+      if (hudFrame) hudFrame.classList.add('is-scary');
       setActiveGaze('scary');
       if (dirVal) dirVal.textContent = 'SCARY 😱';
       if (hudModeText) hudModeText.textContent = 'SCARY 😱';
       showToast('Reaction: KATAKOT 😱');
     } else {
-      isExpressionLocked = false;
-      setActiveGaze('center');
-      if (dirVal) dirVal.textContent = 'CENTER';
-      if (hudModeText) hudModeText.textContent = 'TRACKING ON';
+      resetToTracking();
       showToast('🎯 8-Way Gaze Tracking Active');
     }
   }
@@ -578,44 +590,277 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // --------------------------------------------------------------------------
-  // Scroll Reveal Animations Observer
+  // 0. PRELOADER / LOADING SCREEN & SCROLL REVEAL COORDINATION
   // --------------------------------------------------------------------------
+  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const preloader = document.getElementById('preloader');
+  const preloaderBar = document.getElementById('preloader-bar');
+  const preloaderPercent = document.getElementById('preloader-percent');
+  const preloaderStatus = document.getElementById('preloader-status');
+
   const revealElements = document.querySelectorAll(
     '.reveal-on-scroll, .reveal-fade-left, .reveal-fade-right, .reveal-scale-up'
   );
 
-  if ('IntersectionObserver' in window && revealElements.length > 0) {
-    const revealObserver = new IntersectionObserver(
-      (entries, observer) => {
+  let revealObserver = null;
+
+  function revealVisibleInViewport() {
+    revealElements.forEach(el => {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < window.innerHeight && rect.bottom > 0) {
+        el.classList.add('is-revealed');
+        if (revealObserver) revealObserver.unobserve(el);
+      }
+    });
+  }
+
+  function initScrollReveal() {
+    if ('IntersectionObserver' in window && revealElements.length > 0) {
+      revealObserver = new IntersectionObserver(
+        (entries, observer) => {
+          entries.forEach(entry => {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('is-revealed');
+              observer.unobserve(entry.target);
+            }
+          });
+        },
+        {
+          root: null,
+          rootMargin: '0px 0px -40px 0px',
+          threshold: 0.12
+        }
+      );
+
+      revealElements.forEach(el => revealObserver.observe(el));
+      setTimeout(revealVisibleInViewport, 60);
+    } else {
+      revealElements.forEach(el => el.classList.add('is-revealed'));
+    }
+  }
+
+  if (preloader && !prefersReducedMotion) {
+    const bootStages = [
+      { at: 0, text: 'INITIALIZING SYSTEM...' },
+      { at: 30, text: 'CALIBRATING HUD TRACKER...' },
+      { at: 65, text: 'LOADING INTERFACE...' },
+      { at: 92, text: 'SYSTEM READY' }
+    ];
+
+    let progress = 0;
+    let windowLoaded = document.readyState === 'complete';
+    let dismissed = false;
+
+    const updateProgressUI = (val) => {
+      const rounded = Math.min(100, Math.round(val));
+      if (preloaderBar) preloaderBar.style.width = `${rounded}%`;
+      if (preloaderPercent) preloaderPercent.textContent = `${rounded}%`;
+      if (preloaderStatus) {
+        for (let i = bootStages.length - 1; i >= 0; i--) {
+          if (rounded >= bootStages[i].at) {
+            preloaderStatus.textContent = bootStages[i].text;
+            break;
+          }
+        }
+      }
+    };
+
+    const dismissPreloader = () => {
+      if (dismissed) return;
+      dismissed = true;
+      updateProgressUI(100);
+      setTimeout(() => {
+        preloader.classList.add('is-loaded');
+        document.body.classList.remove('is-loading');
+        initScrollReveal();
+      }, 220);
+    };
+
+    window.addEventListener('load', () => {
+      windowLoaded = true;
+    }, { once: true });
+
+    const startTime = performance.now();
+    const minDisplayMs = 1150;
+
+    function tickLoader(now) {
+      if (dismissed) return;
+      const elapsed = now - startTime;
+      const targetProgress = windowLoaded
+        ? Math.min(100, (elapsed / minDisplayMs) * 100)
+        : Math.min(88, (elapsed / minDisplayMs) * 85);
+
+      progress += (targetProgress - progress) * 0.22;
+      if (targetProgress >= 99.5) progress = 100;
+      updateProgressUI(progress);
+
+      if (windowLoaded && elapsed >= minDisplayMs && progress >= 99) {
+        dismissPreloader();
+      } else {
+        requestAnimationFrame(tickLoader);
+      }
+    }
+
+    requestAnimationFrame(tickLoader);
+
+    // Safety fallback so preloader never hangs on slow assets
+    setTimeout(dismissPreloader, 2800);
+  } else {
+    if (preloader) preloader.classList.add('is-loaded');
+    document.body.classList.remove('is-loading');
+    initScrollReveal();
+  }
+
+  // --------------------------------------------------------------------------
+  // Interactive Desktop Cursor Spotlight (#cursor-glow)
+  // --------------------------------------------------------------------------
+  const cursorGlow = document.getElementById('cursor-glow');
+  const isFinePointer = window.matchMedia('(pointer: fine)').matches;
+
+  if (cursorGlow && isFinePointer && !prefersReducedMotion) {
+    let glowTargetX = -999;
+    let glowTargetY = -999;
+    let glowCurrentX = -999;
+    let glowCurrentY = -999;
+    let glowVisible = false;
+
+    window.addEventListener('mousemove', (e) => {
+      glowTargetX = e.clientX - 210;
+      glowTargetY = e.clientY - 210;
+      if (!glowVisible) {
+        glowVisible = true;
+        glowCurrentX = glowTargetX;
+        glowCurrentY = glowTargetY;
+        cursorGlow.style.opacity = '1';
+      }
+    }, { passive: true });
+
+    document.addEventListener('mouseleave', () => {
+      glowVisible = false;
+      cursorGlow.style.opacity = '0';
+    });
+
+    function renderCursorGlow() {
+      if (glowVisible) {
+        glowCurrentX += (glowTargetX - glowCurrentX) * 0.14;
+        glowCurrentY += (glowTargetY - glowCurrentY) * 0.14;
+        cursorGlow.style.transform = `translate3d(${glowCurrentX.toFixed(1)}px, ${glowCurrentY.toFixed(1)}px, 0)`;
+      }
+      requestAnimationFrame(renderCursorGlow);
+    }
+
+    requestAnimationFrame(renderCursorGlow);
+  }
+
+  // --------------------------------------------------------------------------
+  // Interactive About Me Liquid-Morph Hologram Portrait
+  // --------------------------------------------------------------------------
+  const aboutPortraitStage = document.getElementById('about-portrait-stage');
+  const portraitFxLabel = document.getElementById('portrait-fx-label');
+
+  if (aboutPortraitStage) {
+    let glitchTimer = null;
+
+    const toggleCyberVision = () => {
+      const active = aboutPortraitStage.classList.toggle('is-cyber-vision');
+      aboutPortraitStage.classList.add('is-glitching');
+      clearTimeout(glitchTimer);
+      glitchTimer = setTimeout(() => {
+        aboutPortraitStage.classList.remove('is-glitching');
+      }, 650);
+
+      if (portraitFxLabel) {
+        portraitFxLabel.textContent = active ? 'CYBER VISION // ON' : 'HOLOGRAM // ON';
+      }
+      showToast(active ? '⚡ Cyber Vision Mode Activated' : '✨ Hologram Mode Restored');
+    };
+
+    aboutPortraitStage.addEventListener('click', toggleCyberVision);
+    aboutPortraitStage.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleCyberVision();
+      }
+    });
+
+    if (isFinePointer && !prefersReducedMotion) {
+      aboutPortraitStage.addEventListener('mousemove', (e) => {
+        const rect = aboutPortraitStage.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const pctX = (x / rect.width) * 100;
+        const pctY = (y / rect.height) * 100;
+
+        aboutPortraitStage.style.setProperty('--glare-x', `${pctX.toFixed(1)}%`);
+        aboutPortraitStage.style.setProperty('--glare-y', `${pctY.toFixed(1)}%`);
+
+        const rotateY = ((x / rect.width) - 0.5) * 18;
+        const rotateX = ((y / rect.height) - 0.5) * -18;
+        aboutPortraitStage.style.transform = `perspective(950px) rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg) scale(1.03)`;
+      });
+
+      aboutPortraitStage.addEventListener('mouseleave', () => {
+        aboutPortraitStage.style.transform = '';
+      });
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Interactive 3D Tilt & Radial Spotlight on Project Cards
+  // --------------------------------------------------------------------------
+  const interactiveCards = document.querySelectorAll('.project-card');
+  if (interactiveCards.length > 0 && isFinePointer && !prefersReducedMotion) {
+    interactiveCards.forEach(card => {
+      card.addEventListener('mouseenter', () => {
+        card.style.transitionDelay = '0s';
+      });
+
+      card.addEventListener('mousemove', (e) => {
+        const rect = card.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+
+        card.style.setProperty('--mouse-x', `${x.toFixed(1)}px`);
+        card.style.setProperty('--mouse-y', `${y.toFixed(1)}px`);
+
+        const rotateY = ((x / rect.width) - 0.5) * 7;
+        const rotateX = ((y / rect.height) - 0.5) * -7;
+        card.style.transform = `perspective(900px) rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg) translateY(-4px)`;
+      });
+
+      card.addEventListener('mouseleave', () => {
+        card.style.transitionDelay = '0s';
+        card.style.transform = '';
+      });
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // Active Navbar Link Scroll-Spy
+  // --------------------------------------------------------------------------
+  const sections = document.querySelectorAll('main section[id]');
+  const navLinks = document.querySelectorAll('.nav-link[href^="#"]');
+
+  if (sections.length > 0 && navLinks.length > 0 && 'IntersectionObserver' in window) {
+    const navObserver = new IntersectionObserver(
+      (entries) => {
         entries.forEach(entry => {
           if (entry.isIntersecting) {
-            entry.target.classList.add('is-revealed');
-            observer.unobserve(entry.target);
+            const id = entry.target.getAttribute('id');
+            navLinks.forEach(link => {
+              const matches = link.getAttribute('href') === `#${id}`;
+              link.classList.toggle('active', matches);
+            });
           }
         });
       },
       {
-        root: null,
-        rootMargin: '0px 0px -40px 0px',
-        threshold: 0.12
+        rootMargin: '-35% 0px -55% 0px',
+        threshold: 0
       }
     );
 
-    revealElements.forEach(el => revealObserver.observe(el));
-
-    // Instant/smooth reveal for elements already in viewport on load (e.g., hero)
-    setTimeout(() => {
-      revealElements.forEach(el => {
-        const rect = el.getBoundingClientRect();
-        if (rect.top < window.innerHeight && rect.bottom > 0) {
-          el.classList.add('is-revealed');
-          revealObserver.unobserve(el);
-        }
-      });
-    }, 60);
-  } else {
-    // Fallback if IntersectionObserver is not supported
-    revealElements.forEach(el => el.classList.add('is-revealed'));
+    sections.forEach(section => navObserver.observe(section));
   }
 
   // Current year in footer
